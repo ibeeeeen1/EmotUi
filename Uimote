@@ -1,0 +1,1477 @@
+-- Cips Emote V1 - UI Layer (Separated)
+-- Hubungkan ke bagian Logic lewat tabel global `V` atau `getgenv().CipsShared` / `getgenv().VexroShared`
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TextService = game:GetService("TextService")
+local GuiService = game:GetService("GuiService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui", 10)
+if not playerGui then return end
+
+local _genv = (type(getgenv) == "function") and getgenv or function() return {} end
+
+-- Ambil state/logika jika sudah ada, atau siapkan kerangka UI di tabel V
+local V = _genv().CipsShared or _genv().VexroShared or {}
+_genv().CipsShared = V
+_genv().VexroShared = V
+
+V.conns = V.conns or {}
+V.Emotes = V.Emotes or {}
+V.EmotesById = V.EmotesById or {}
+V.AnimationPacks = V.AnimationPacks or {}
+V.Favorites = V.Favorites or {}
+V.FavSet = V.FavSet or {}
+V.Recent = V.Recent or {}
+V.Keybinds = V.Keybinds or {}
+V.Playlists = V.Playlists or {}
+V.FavoritePlaylists = V.FavoritePlaylists or {}
+V.Friends = V.Friends or {friends = {}, incoming = {}, outgoing = {}, serverPlayers = {}}
+V.MobileQuick = V.MobileQuick or {}
+V.quickSpots = V.quickSpots or {emotes = {}, locks = {}}
+V.Trends = V.Trends or {items = {}, fetchedAt = -math.huge, reported = {}}
+V.Cloud = V.Cloud or {
+	registered = false, connected = false, confirmedSave = false, pending = 0, batches = 0, lastSuccess = 0,
+	failedWrites = {}, failedRequests = {}, attempted = false
+}
+V.Preview = V.Preview or {speed = 1, loop = true, paused = false, request = 0, avatarVersion = 0, cache = {}, yaw = 0}
+V.anim = V.anim or {track = nil, cache = {}, playlistRun = 0}
+V.Settings = V.Settings or {
+	theme = "Dark", speed = 1, notifications = true, loopEmote = true, language = "EN",
+	copyEmoteEnabled = false, stopOnWalk = true, showHUD = true, syncEmote = true,
+	reduceMotion = false, favoriteAnimationPacks = {}, disabledSyncFriends = {},
+}
+V.state = V.state or {
+	tab = "emotes", filter = "all", packFilter = "all", friendFilter = "friends",
+	query = "", page = 1, syncPartner = nil, paused = false, current = nil, booting = false
+}
+V.isMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
+local function track(conn)
+	V.conns[#V.conns + 1] = conn
+	return conn
+end
+V.track = track
+
+function V.Alive()
+	return not V.cleaned
+end
+
+-- Placeholder hook agar UI tetap aman dipanggil sebelum modul Logic di-load
+local function callLogic(fnName, ...)
+	local fn = V[fnName]
+	if type(fn) == "function" then
+		return fn(...)
+	end
+end
+
+-- Ukuran diperkecil agar lebih ringkas, namun font & tombol tetap jelas terbaca
+V.Layout = V.Layout or {
+	windowWidth = 636, windowHeight = 388,
+	sideWidth = 196, previewHeight = 360,
+	panelGap = 10,
+	screenMarginX = 36, screenMarginY = 44,
+}
+
+V.Assets = V.Assets or {
+	copyEmote = "77508802666652", loop = "75357771914987", chat = "119230387670687", globe = "128613818761320",
+}
+
+V.Icons = V.Icons or {
+	emote = "138124492647096", search = "100759629447583", favorite = "93183827459132", favoriteOn = "119702985108209",
+	recent = "122935683174823", key = "107253187551043", settings = "126642996336108", check = "71514022902819",
+	close = "116130360230908", refresh = "137749172853558", info = "131092546787383", animations = "98400541052448"
+}
+
+V.Strings = V.Strings or {
+	emotes = "Emotes", friends = "Friends", settings = "Settings", animations = "Animations",
+	search = "Search emotes...", all = "All", favorites = "Favorites", recent = "Recent", keys = "Keys", lists = "Lists",
+	trend = "Trending:", noResult = "No results", loading = "Loading...", page = "Page",
+	playing = "Playing", stopped = "Stopped", loadFail = "Emote failed to load",
+	equipped = "Animation equipped", random = "Random emote",
+	addFriend = "Add friend", username = "Username", add = "Add",
+	requests = "Requests", accept = "Accept", reject = "Decline", remove = "Remove", sure = "Sure?",
+	friendsTitle = "Friends", pending = "Pending", inServer = "Cips users in this server",
+	noFriends = "No friends yet. Add someone by username.", sameServer = "in this server", offline = "offline", online = "online",
+	reqSent = "Request sent", reqPending = "Request already pending", nowFriends = "you are now friends", friendRemoved = "Friend removed",
+	reqAccepted = "Friend added", reqRejected = "Request declined", netFail = "Could not reach the server, try again.",
+	newRequest = "New friend request", syncJoined = "Sync started",
+	speed = "Speed", loop = "Loop", stopOnWalk = "Stop when walking", notifications = "Notifications",
+	copyEmote = "Copy emote (nearby player)", hud = "Playback bar", theme = "Theme", language = "Language",
+	pressKey = "Press a key  •  Esc: cancel  •  Backspace: clear",
+	newList = "New list", fromFavs = "From favorites", fromRecent = "From recent", listName = "List name", save = "Save", cancel = "Cancel",
+	play = "Play", delete = "Delete", empty = "Empty", saved = "List saved", deleted = "List deleted",
+	badName = "This name is not allowed", private = "Private", friendsOnly = "Friends", public = "Everyone",
+	dark = "Dark", purple = "Purple", blue = "Blue", light = "Light",
+	r15Only = "Only works on R15 characters", close = "Close", friendSync = "synced with your friend",
+	syncTitle = "Sync with friends",
+}
+V.L = V.L or V.Strings
+V.Locale = V.Locale or {}
+V.CopyDefaults = V.CopyDefaults or {}
+V.CopyCache = V.CopyCache or {}
+V.PickerData = V.PickerData or {}
+
+V.LanguageOptions = V.LanguageOptions or {
+	{"TR", "Türkçe", "Turkish", "🇹🇷"}, {"EN", "English", "English", "🇺🇸"}, {"ES", "Español", "Spanish", "🇪🇸"}, {"AR", "العربية", "Arabic", "🇸🇦"},
+	{"FR", "Français", "French", "🇫🇷"}, {"HI", "हिन्दी", "Hindi", "🇮🇳"}, {"PT", "Português", "Portuguese", "🇧🇷"}, {"RU", "Русский", "Russian", "🇷🇺"},
+	{"DE", "Deutsch", "German", "🇩🇪"}, {"ID", "Bahasa Indonesia", "Indonesian", "🇮🇩"}, {"JA", "日本語", "Japanese", "🇯🇵"}, {"KO", "한국어", "Korean", "🇰🇷"},
+}
+
+function V.IsLanguage(code)
+	for _, option in ipairs(V.LanguageOptions) do
+		if option[1] == code then return true end
+	end
+	return false
+end
+
+function V.DefineCopy(section, english)
+	V.CopyDefaults[section] = english
+end
+
+function V.CopyFor(section)
+	local cached = V.CopyCache[section]
+	if not cached then
+		cached = setmetatable(table.clone(V.Locale[section] or {}), {__index = V.CopyDefaults[section]})
+		V.CopyCache[section] = cached
+	end
+	return cached
+end
+
+function V.Txt(english)
+	local texts = V.Locale.texts
+	return texts and texts[english] or english
+end
+
+V.DefineCopy("picker", {
+	title = "Make yourself at home", body = "Choose your language for Cips Emote V1. You can change it later in Settings.",
+	next = "Continue", cancel = "Cancel", language = "Language",
+})
+function V.PickerCopy(code) return V.PickerData[code] or V.CopyDefaults.picker end
+
+V.DefineCopy("cloud", {
+	title = "What's Cips Cloud?", connected = "Saved to Cloud",
+	checking = "Connecting…", saving = "Saving…", offline = "Offline",
+	unsaved = "Not saved",
+	body = "Cips Cloud stores your favorites, playlists and settings linked to your Roblox account."
+})
+function V.CloudText() return V.CopyFor("cloud") end
+
+V.DefineCopy("preview", {
+	title = "Character preview", idle = "Choose an emote to preview",
+	hint = "Preview only — your in-game character stays unchanged.", unavailable = "Your character is not ready yet.",
+	failed = "This emote could not be previewed."
+})
+function V.PreviewText() return V.CopyFor("preview") end
+
+V.DefineCopy("protection", {
+	blocked = "This key is reserved for movement. Choose a key other than WASD or the arrow keys.",
+	title = "Playback was not saved to Cips Cloud",
+	repeatBody = "You're starting the same emote too often in a row. Wait %d seconds before trying again."
+})
+function V.ProtectionText() return V.CopyFor("protection") end
+
+V.DefineCopy("update", {
+	title = "Update Notes", ok = "OK", newVersion = "New version available", restarting = "Restarting the script...",
+	version = "Version", new = "New", fix = "Fix", improve = "Improved"
+})
+V.UpdateTagColors = V.UpdateTagColors or {new = Color3.fromRGB(52, 211, 153), fix = Color3.fromRGB(251, 146, 60), improve = Color3.fromRGB(56, 189, 248)}
+function V.UpdateText() return V.CopyFor("update") end
+
+V.DefineCopy("usage", {label = "Using Cips"})
+function V.UsingVexroText() return V.CopyFor("usage").label end
+function V.UsingCipsText() return V.CopyFor("usage").label end
+
+V.PlaybackDefaults = V.PlaybackDefaults or {
+	playStart = 0, playWeight = 1, playFadeIn = .1, playFadeOut = .1, stopOthers = false, focusCamera = false,
+	focusBlur = false, reflexos = false
+}
+V.PlaybackLimits = V.PlaybackLimits or {playStart = {0, 10}, playWeight = {.1, 1}, playFadeIn = {0, 2}, playFadeOut = {0, 2}}
+V.DefineCopy("playback", {
+	done = "Done", reflexos = "Reflections", title = "Advanced playback", hint = "Applied while an emote plays.",
+	reset = "Reset to defaults", stopOthers = "Stop other animations", focusCamera = "Focus", focusBlur = "Focus blur",
+	playStart = "Start position", playWeight = "Emote weight", playFadeIn = "Fade in", playFadeOut = "Fade out", on = "On",
+	off = "Off", sec = "s"
+})
+function V.PlaybackText(key) return V.CopyFor("playback")[key] or key end
+
+-- ================= THEME & PRIMITIVES =================
+V.Themes = V.Themes or {
+	Dark = {
+		bg = Color3.fromRGB(9, 13, 22), panel = Color3.fromRGB(15, 22, 36), surface = Color3.fromRGB(19, 28, 46),
+		raised = Color3.fromRGB(29, 41, 66), art = Color3.fromRGB(23, 33, 54), artHover = Color3.fromRGB(36, 52, 84),
+		text = Color3.fromRGB(244, 247, 255), dim = Color3.fromRGB(148, 163, 194), accent = Color3.fromRGB(56, 189, 248),
+		onAccent = Color3.fromRGB(8, 15, 26), stroke = Color3.fromRGB(43, 61, 96), rule = Color3.fromRGB(32, 46, 74),
+		input = Color3.fromRGB(13, 20, 34), dock = Color3.fromRGB(14, 21, 35), progress = Color3.fromRGB(14, 165, 233),
+		overlay = Color3.fromRGB(17, 25, 41), selection = Color3.fromRGB(26, 54, 84), modalStroke = Color3.fromRGB(56, 189, 248)
+	},
+	Light = {
+		bg = Color3.fromRGB(238, 243, 251), panel = Color3.fromRGB(255, 255, 255), surface = Color3.fromRGB(247, 250, 255),
+		raised = Color3.fromRGB(224, 233, 246), art = Color3.fromRGB(229, 237, 249), artHover = Color3.fromRGB(214, 226, 244),
+		text = Color3.fromRGB(15, 23, 42), dim = Color3.fromRGB(92, 108, 138), accent = Color3.fromRGB(2, 132, 199),
+		onAccent = Color3.fromRGB(255, 255, 255), stroke = Color3.fromRGB(196, 208, 228), rule = Color3.fromRGB(209, 219, 236),
+		input = Color3.fromRGB(244, 248, 254), dock = Color3.fromRGB(255, 255, 255), progress = Color3.fromRGB(2, 132, 199),
+		overlay = Color3.fromRGB(255, 255, 255), selection = Color3.fromRGB(219, 239, 254), modalStroke = Color3.fromRGB(2, 132, 199)
+	},
+}
+V.ThemeOrder = V.ThemeOrder or {"Dark", "Purple", "Blue", "Green", "Red", "Light", "Brown", "DarkGlass"}
+V.ThemePalettes = V.ThemePalettes or {
+	Red = {"240B10", "7F1D2D", "E11D48", "FDA4AF"},
+	Green = {"071F1A", "0F513E", "10B981", "A7F3D0"},
+	Blue = {"091833", "1D4ED8", "38BDF8", "BAE6FD"},
+	Brown = {"1A120B", "4A2E16", "D97706", "FDE68A"},
+	Purple = {"1B0D2E", "581C87", "A855F7", "E9D5FF"},
+}
+function V.Hex(hex)
+	return Color3.fromRGB(tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16))
+end
+for name, hexes in pairs(V.ThemePalettes) do
+	if not V.Themes[name] then
+		local a, b, c, d = V.Hex(hexes[1]), V.Hex(hexes[2]), V.Hex(hexes[3]), V.Hex(hexes[4])
+		V.Themes[name] = {
+			bg = a, panel = a:Lerp(b, .24), surface = a:Lerp(b, .16), raised = a:Lerp(b, .62), art = a:Lerp(b, .42), artHover = b,
+			text = d:Lerp(Color3.new(1, 1, 1), .78), dim = d:Lerp(Color3.new(1, 1, 1), .25), accent = c, onAccent = Color3.fromRGB(9, 12, 18),
+			stroke = b:Lerp(c, .45), rule = a:Lerp(c, .35), input = a:Lerp(b, .22), dock = a:Lerp(b, .26), progress = c,
+			overlay = a:Lerp(b, .3), selection = a:Lerp(b, .75), modalStroke = c
+		}
+	end
+end
+if V.Themes.Brown then
+	local brown = V.Themes.Brown
+	brown.panel = V.Hex("24180E")
+	brown.surface = brown.panel:Lerp(brown.bg, .35)
+	brown.raised = V.Hex("4E3319")
+	brown.art = brown.panel
+	brown.artHover = brown.raised
+	brown.input = brown.surface
+	brown.dock = brown.panel
+	brown.selection = brown.raised
+	brown.overlay = brown.panel
+	brown.rule = brown.raised
+end
+
+if V.Themes.Dark then
+	V.Themes.Dark.onAccent = Color3.fromRGB(8, 15, 26)
+end
+
+if V.Themes.Light then
+	V.Themes.Light.onAccent = Color3.new(1, 1, 1)
+end
+
+V.Themes.DarkGlass = V.Themes.DarkGlass or {
+	bg = Color3.fromRGB(10, 14, 24), panel = Color3.fromRGB(16, 23, 38), surface = Color3.fromRGB(20, 29, 48),
+	raised = Color3.fromRGB(32, 45, 72), art = Color3.fromRGB(24, 35, 58), artHover = Color3.fromRGB(40, 58, 94),
+	text = Color3.fromRGB(240, 246, 255), dim = Color3.fromRGB(142, 162, 196), accent = Color3.fromRGB(45, 212, 191),
+	onAccent = Color3.fromRGB(8, 20, 22), stroke = Color3.fromRGB(45, 212, 191), rule = Color3.fromRGB(34, 49, 78),
+	input = Color3.fromRGB(14, 21, 36), dock = Color3.fromRGB(15, 22, 37), progress = Color3.fromRGB(45, 212, 191),
+	overlay = Color3.fromRGB(18, 26, 44), selection = Color3.fromRGB(24, 62, 68), modalStroke = Color3.fromRGB(45, 212, 191)
+}
+
+function V.ResolveThemeName(name)
+	if name == "FrostedGlass" then return "Brown" end
+	return V.Themes[name] and name or "Dark"
+end
+
+function V.Make(class, props, parent)
+	local obj = Instance.new(class)
+	if obj:IsA("GuiBase2d") then obj.AutoLocalize = false end
+	for key, value in pairs(props or {}) do obj[key] = value end
+	if class == "ScrollingFrame" then
+		obj.ScrollBarThickness = 8
+		obj.ScrollBarImageTransparency = 0
+		obj.ScrollBarImageColor3 = V.T and V.T.dim or Color3.fromRGB(148, 163, 194)
+		obj.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+		obj.HorizontalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+		obj.ScrollingDirection = props and props.ScrollingDirection or Enum.ScrollingDirection.Y
+		obj.ScrollingEnabled = true
+		obj.Active = true
+	end
+	obj.Parent = parent
+	return obj
+end
+
+function V.Round(obj, radius) V.Make("UICorner", {CornerRadius = UDim.new(0, radius or 10)}, obj) end
+
+function V.Label(parent, text, size, dim)
+	return V.Make("TextLabel", {
+		BackgroundTransparency = 1, Text = text, TextSize = size or 14, Font = Enum.Font.Gotham,
+		TextColor3 = dim and V.T.dim or V.T.text, TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.new(1, 0, 0, 22)
+	}, parent)
+end
+
+function V.BaseButton(parent, text, callback, width)
+	local b = V.Make("TextButton", {
+		Name = text, Text = text, TextSize = 13, Font = Enum.Font.GothamMedium, TextColor3 = V.T.text,
+		BackgroundColor3 = V.T.raised, BorderSizePixel = 0, AutoButtonColor = true, Size = UDim2.fromOffset(width or 92, 34)
+	}, parent)
+	V.Round(b, 8)
+	b.Activated:Connect(function()
+		if b:GetAttribute("Busy") then return end
+		b:SetAttribute("Busy", true)
+		local ok, err = pcall(callback, b)
+		if b.Parent then b:SetAttribute("Busy", false) end
+		if not ok then
+			if V.ReportError then V.ReportError("button " .. tostring(text), err) end
+			if V.Notify then V.Notify(V.Txt("Action failed"), V.L.netFail) end
+		end
+	end)
+	return b
+end
+
+function V.Input(parent, placeholder, width)
+	local b = V.Make("TextBox", {
+		Name = "Input", PlaceholderText = placeholder, Text = "", TextSize = 14, Font = Enum.Font.Gotham,
+		ClearTextOnFocus = false, TextColor3 = V.T.text, PlaceholderColor3 = V.T.dim, BackgroundColor3 = V.T.raised,
+		BorderSizePixel = 0, Size = UDim2.new(1, -(width or 0), 0, 34), TextXAlignment = Enum.TextXAlignment.Left
+	}, parent)
+	V.Round(b, 8)
+	V.Make("UIPadding", {PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10)}, b)
+	return b
+end
+
+function V.Stack(parent, gap)
+	V.Make("UIListLayout", {Padding = UDim.new(0, gap or 8), SortOrder = Enum.SortOrder.LayoutOrder}, parent)
+end
+
+function V.BaseRow(parent, height)
+	local row = V.Make("Frame", {BackgroundColor3 = V.T.panel, BorderSizePixel = 0, Size = UDim2.new(1, -2, 0, height or 50)}, parent)
+	V.Round(row, 10)
+	return row
+end
+
+function V.Right(button, offset)
+	button.AnchorPoint = Vector2.new(1, 0.5)
+	button.Position = UDim2.new(1, -(offset or 10), 0.5, 0)
+end
+
+function V.Clear(parent)
+	for _, obj in ipairs(parent:GetChildren()) do if obj:IsA("GuiObject") then obj:Destroy() end end
+end
+
+function V.Section(parent, text)
+	local label = V.Label(parent, text, 13, true)
+	label.Size = UDim2.new(1, 0, 0, 24)
+	return label
+end
+
+function V.Stroke(parent, color)
+	return V.Make("UIStroke", {Color = color or V.T.stroke, Thickness = 1, Transparency = .22}, parent)
+end
+
+-- ================= MOTION =================
+V.Motion = V.Motion or {jobs = {}, channels = setmetatable({}, {__mode = "k"}), pressed = setmetatable({}, {__mode = "k"})}
+local Motion = V.Motion
+Motion.tokens = Motion.tokens or {press = .16, feedback = .10, enter = .25, exit = .16, tab = .16}
+Motion.curves = Motion.curves or {out = {.23, 1, .32, 1}, inout = {.77, 0, .175, 1}}
+
+function Motion.Reduced()
+	if V.Settings.reduceMotion then return true end
+	local ok, reduced = pcall(function() return GuiService.ReducedMotionEnabled end)
+	return ok and reduced == true
+end
+
+function Motion.Ease(alpha, name)
+	if alpha <= 0 then return 0 elseif alpha >= 1 then return 1 end
+	local c = Motion.curves[name or "out"] or Motion.curves.out
+	local low, high = 0, 1
+	for _ = 1, 18 do
+		local t = (low + high) * .5
+		local u = 1 - t
+		local x = 3 * u * u * t * c[1] + 3 * u * t * t * c[3] + t * t * t
+		if x < alpha then low = t else high = t end
+	end
+	local t = (low + high) * .5
+	local u = 1 - t
+	return 3 * u * u * t * c[2] + 3 * u * t * t * c[4] + t * t * t
+end
+
+function Motion.Stop(object, channel)
+	local slots = Motion.channels[object]
+	local job = slots and slots[channel or "default"]
+	if job then
+		job.cancelled = true
+		slots[channel or "default"] = nil
+	end
+end
+
+function Motion.Clear()
+	for _, job in ipairs(Motion.jobs) do job.cancelled = true end
+	Motion.jobs = {}
+	Motion.channels = setmetatable({}, {__mode = "k"})
+	Motion.pressed = setmetatable({}, {__mode = "k"})
+	if Motion.connection then
+		Motion.connection:Disconnect()
+		Motion.connection = nil
+	end
+end
+
+function Motion.To(object, goals, duration, curve, channel, complete, instant)
+	channel = channel or "default"
+	Motion.Stop(object, channel)
+	if not object or not object.Parent then return end
+	local from, targets = {}, {}
+	local reduced = Motion.Reduced()
+	for prop, value in pairs(goals) do
+		if instant or (reduced and (prop == "Position" or prop == "Scale" or object:IsA("NumberValue"))) then
+			object[prop] = value
+		else
+			from[prop] = object[prop]
+			targets[prop] = value
+		end
+	end
+	if instant or next(targets) == nil then
+		if complete then complete() end
+		return
+	end
+	local job = {
+		object = object, from = from, goals = targets, start = os.clock(), duration = duration, curve = curve or "out",
+		channel = channel, complete = complete
+	}
+	Motion.channels[object] = Motion.channels[object] or {}
+	Motion.channels[object][channel] = job
+	Motion.jobs[#Motion.jobs + 1] = job
+	if Motion.connection then return end
+	Motion.connection = RunService.RenderStepped:Connect(function()
+		for i = #Motion.jobs, 1, -1 do
+			local item = Motion.jobs[i]
+			if item.cancelled or not item.object.Parent or not V.Alive() then
+				table.remove(Motion.jobs, i)
+			else
+				local alpha = math.clamp((os.clock() - item.start) / item.duration, 0, 1)
+				local eased = Motion.Ease(alpha, item.curve)
+				for prop, target in pairs(item.goals) do
+					local initial = item.from[prop]
+					item.object[prop] = typeof(target) == "number" and initial + (target - initial) * eased or initial:Lerp(target, eased)
+				end
+				if alpha == 1 then
+					if Motion.channels[item.object] and Motion.channels[item.object][item.channel] == item then
+						Motion.channels[item.object][item.channel] = nil
+					end
+					table.remove(Motion.jobs, i)
+					if item.complete then item.complete() end
+				end
+			end
+		end
+		if #Motion.jobs == 0 and Motion.connection then
+			Motion.connection:Disconnect()
+			Motion.connection = nil
+		end
+	end)
+end
+
+function Motion.PointerFine()
+	return UserInputService.MouseEnabled and not V.isMobile and UserInputService:GetLastInputType() ~= Enum.UserInputType.Touch
+end
+
+function V.Button(parent, text, callback, width)
+	local b = V.BaseButton(parent, text, callback, width)
+	b.AutoButtonColor = false
+	local scale = V.Make("UIScale", {Name = "PressScale", Scale = 1}, b)
+	local edge = V.Make("UIStroke", {
+		Name = "HoverStroke", Thickness = 1, Color = V.T.accent, Transparency = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	}, b)
+	b.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			Motion.pressed[b] = scale
+			Motion.To(scale, {Scale = Motion.Reduced() and 1 or .97}, Motion.tokens.press)
+		end
+	end)
+	b.MouseEnter:Connect(function()
+		if Motion.PointerFine() then
+			edge.Color = V.T.accent
+			Motion.To(edge, {Transparency = .45}, Motion.tokens.press)
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		Motion.pressed[b] = nil
+		Motion.To(scale, {Scale = 1}, Motion.tokens.press)
+		Motion.To(edge, {Transparency = 1}, Motion.tokens.press)
+	end)
+	return b
+end
+
+track(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		for b, scale in pairs(Motion.pressed) do
+			Motion.To(scale, {Scale = 1}, Motion.tokens.press)
+			Motion.pressed[b] = nil
+		end
+	end
+end))
+
+-- ================= ICONS & SHAPES =================
+function V.Icon(parent, id, size, color)
+	local asset = V.Icons[id] or id
+	local label = V.Make("ImageLabel", {
+		Name = "Icon", BackgroundTransparency = 1, Image = "rbxassetid://" .. asset, ImageColor3 = color or V.T.dim,
+		Size = UDim2.fromOffset(size or 18, size or 18), ScaleType = Enum.ScaleType.Fit
+	}, parent)
+	V.iconCache = V.iconCache or {}
+	V.iconPending = V.iconPending or {}
+	if V.iconCache[asset] then
+		label.Image = V.iconCache[asset]
+	elseif not V.iconPending[asset] then
+		V.iconPending[asset] = true
+		task.spawn(function()
+			local ok, objects = pcall(function() return game:GetObjects("rbxassetid://" .. asset) end)
+			if ok then
+				for _, obj in ipairs(objects) do
+					local candidate = obj:IsA("Decal") and obj or obj:FindFirstChildWhichIsA("Decal", true)
+					if candidate then V.iconCache[asset] = candidate.Texture end
+					if obj:IsA("ImageLabel") or obj:IsA("ImageButton") then V.iconCache[asset] = obj.Image end
+					obj:Destroy()
+				end
+			end
+			if V.iconCache[asset] and V.gui then
+				for _, img in ipairs(V.gui:GetDescendants()) do
+					if img:IsA("ImageLabel") and img.Image == "rbxassetid://" .. asset then img.Image = V.iconCache[asset] end
+				end
+			end
+		end)
+	end
+	return label
+end
+
+function V.Shape(parent, name, size, color)
+	local root = V.Make("Frame", {Name = "Icon", BackgroundTransparency = 1, Size = UDim2.fromOffset(size or 18, size or 18)}, parent)
+	local function line(x, y, w, h, r)
+		local f = V.Make("Frame", {
+			BackgroundColor3 = color or V.T.text, BorderSizePixel = 0, Position = UDim2.fromScale(x, y),
+			Size = UDim2.fromScale(w, h), Rotation = r or 0
+		}, root)
+		V.Round(f, 2)
+		return f
+	end
+	if name == "dice" then
+		local face = V.Make("Frame", {
+			Name = "DiceFace", BackgroundTransparency = 1, Position = UDim2.fromScale(.12, .12),
+			Size = UDim2.fromScale(.76, .76)
+		}, root)
+		V.Round(face, 4)
+		V.Make("UIStroke", {Color = color or V.T.text, Thickness = 1.3}, face)
+		for _, p in ipairs({{.32, .32}, {.68, .32}, {.5, .5}, {.32, .68}, {.68, .68}}) do
+			local dot = line(p[1] - .055, p[2] - .055, .11, .11)
+			V.Round(dot, 4)
+		end
+	elseif name == "play" then
+		for i = 0, 7 do line(.28 + i * .045, .20 + i * .037, .06, .60 - i * .074) end
+	elseif name == "pause" then
+		line(.26, .22, .16, .56)
+		line(.58, .22, .16, .56)
+	elseif name == "stop" then
+		line(.24, .24, .52, .52)
+	elseif name == "plus" then
+		line(.18, .45, .64, .10)
+		line(.45, .18, .10, .64)
+	elseif name == "minus" then
+		line(.2, .45, .6, .1)
+	elseif name == "close" then
+		line(.12, .45, .76, .085, 45)
+		line(.12, .45, .76, .085, -45)
+	elseif name == "friends" then
+		local a = line(.20, .12, .27, .27); V.Round(a, 20)
+		local b = line(.54, .20, .23, .23); V.Round(b, 20)
+		local c = line(.10, .48, .47, .36); V.Round(c, 9)
+		local d = line(.55, .53, .35, .30); V.Round(d, 8)
+	elseif name == "animations" then
+		local head = line(.44, .08, .20, .20); V.Round(head, 20)
+		line(.43, .32, .12, .32, 14)
+		line(.25, .37, .25, .09, -35)
+		line(.52, .40, .25, .09, 35)
+		line(.34, .61, .11, .30, 24)
+		line(.55, .61, .11, .30, -24)
+	elseif name == "walk" then
+		local head = line(.49, .04, .18, .18); V.Round(head, 20)
+		line(.44, .26, .11, .34, 14)
+		line(.26, .31, .24, .08, -32)
+		line(.19, .43, .09, .21, 14)
+		line(.51, .34, .20, .08, 42)
+		line(.65, .43, .19, .08, 8)
+		line(.34, .55, .10, .39, 22)
+		line(.48, .56, .10, .22, -36)
+		line(.57, .73, .10, .23, -12)
+	elseif name == "list" then
+		for i = 0, 2 do
+			line(.32, .24 + i * .22, .52, .08)
+			local d = line(.12, .24 + i * .22, .08, .08); V.Round(d, 10)
+		end
+	elseif name == "sliders" then
+		for i, x in ipairs({.62, .28, .52}) do
+			local y = .14 + (i - 1) * .3
+			line(.1, y + .05, .8, .08)
+			local knob = line(x - .09, y - .02, .2, .22); V.Round(knob, 10)
+		end
+	elseif name == "next" then
+		line(.36, .25, .35, .10, 45)
+		line(.36, .53, .35, .10, -45)
+	elseif name == "prev" then
+		line(.30, .25, .35, .10, -45)
+		line(.30, .53, .35, .10, 45)
+	end
+	return root
+end
+
+function V.Action(parent, name, callback, size, color)
+	local b = V.Button(parent, "", callback, size or 30)
+	b.Name = name
+	b.Size = UDim2.fromOffset(size or 30, size or 30)
+	local icon = V.Shape(b, name, 16, color or V.T.text)
+	icon.AnchorPoint = Vector2.new(.5, .5)
+	icon.Position = UDim2.fromScale(.5, .5)
+	return b
+end
+
+-- ================= DIALOGS, TOASTS & PICKERS =================
+function V.Modal(title, build, options)
+	if V.ReturnPreviewWorld then V.ReturnPreviewWorld() end
+	if V.modal then V.modal:Destroy() end
+	options = options or {}
+	local width, height = options.width or 360, options.height or 340
+	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+	local fit = math.min(1, (viewport.X - 24) / width, (viewport.Y - 28) / height)
+	if V.compact and V.scale then fit = math.min(fit, V.scale.Scale / math.max(V.windowZoom and V.windowZoom.Value or 1, .01)) end
+	local shade = V.Make("TextButton", {
+		Name = "Dialog", Text = "", AutoButtonColor = false, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 20
+	}, V.gui)
+	local panel = V.Make("Frame", {
+		ClipsDescendants = true, Name = "Panel", AnchorPoint = Vector2.new(.5, .5), Position = UDim2.fromScale(.5, .5),
+		Size = UDim2.fromOffset(width, height), BackgroundColor3 = V.T.bg, BorderSizePixel = 0, ZIndex = 21
+	}, shade)
+	V.Round(panel, 14)
+	V.Stroke(panel, V.T.modalStroke)
+	local zoom = V.Make("UIScale", {Scale = fit * (Motion.Reduced() and 1 or .96)}, panel)
+	V.Make("UIPadding", {PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12)}, panel)
+	V.Stack(panel, 8)
+	V.Label(panel, title, 16)
+	local closing = false
+	shade.Destroying:Connect(function() if options.onClose then options.onClose() end end)
+	local function close()
+		if closing then return end
+		closing = true
+		if options.onClose then options.onClose() end
+		Motion.To(zoom, {Scale = fit * (Motion.Reduced() and 1 or .96)}, Motion.tokens.exit)
+		Motion.To(shade, {BackgroundTransparency = 1}, Motion.tokens.exit, "out", nil, function()
+			if V.modal == shade then V.modal = nil end
+			shade:Destroy()
+		end)
+	end
+	build(panel, close)
+	local cancelBtn = V.Button(panel, V.Txt("Cancel"), close, width - 28)
+	cancelBtn.Name = "ModalCancel"
+	for _, obj in ipairs(panel:GetDescendants()) do if obj:IsA("GuiObject") then obj.ZIndex = 22 end end
+	V.modal = shade
+	Motion.To(shade, {BackgroundTransparency = .4}, Motion.tokens.enter)
+	Motion.To(zoom, {Scale = fit}, Motion.tokens.enter)
+end
+
+function V.Confirm(text, action)
+	V.Modal(V.L.sure, function(panel, close)
+		local description = V.Label(panel, text, 14)
+		description.Size = UDim2.new(1, 0, 0, 52)
+		description.TextWrapped = true
+		description.TextTruncate = Enum.TextTruncate.None
+		V.Button(panel, V.Txt("Confirm"), function()
+			close()
+			if action then action() end
+		end, 332)
+	end, {width = 360, height = 210})
+end
+
+function V.Notify(title, body)
+	if not V.gui then return end
+	V.toastVersion = (V.toastVersion or 0) + 1
+	local version = V.toastVersion
+	local toast = V.toast
+	if not toast or not toast.Parent then
+		toast = V.Make("Frame", {
+			ClipsDescendants = true, Name = "Toast", AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -18, 1, -10),
+			Size = UDim2.fromOffset(300, 64), BackgroundColor3 = V.T.overlay, BorderSizePixel = 0, ZIndex = 50
+		}, V.gui)
+		V.Round(toast, 12)
+		V.Stroke(toast, V.T.modalStroke)
+		local icon = V.Icon(toast, "info", 18, V.T.accent)
+		icon.Position = UDim2.fromOffset(12, 14)
+		icon.ZIndex = 51
+		local a = V.Label(toast, "", 14); a.Name = "Title"; a.Position = UDim2.fromOffset(38, 8); a.Size = UDim2.new(1, -50, 0, 20); a.ZIndex = 51
+		local b = V.Label(toast, "", 11, true); b.Name = "Body"; b.Position = UDim2.fromOffset(38, 30); b.Size = UDim2.new(1, -50, 0, 20); b.ZIndex = 51
+		V.toast = toast
+	end
+	toast.Size = UDim2.fromOffset(300, 64)
+	toast.Title.Size = UDim2.new(1, -50, 0, 20); toast.Title.TextWrapped = false
+	toast.Body.Position = UDim2.fromOffset(38, 30); toast.Body.Size = UDim2.new(1, -50, 0, 20); toast.Body.TextWrapped = false; toast.Body.TextTruncate = Enum.TextTruncate.AtEnd
+	toast.Title.Text = tostring(title)
+	toast.Body.Text = tostring(body or "")
+	if #toast.Body.Text > 45 or toast.Body.Text:find("\n", 1, true) then
+		toast.Size = UDim2.fromOffset(330, 102)
+		toast.Title.Size = UDim2.new(1, -50, 0, 30); toast.Title.TextWrapped = true
+		toast.Body.Position = UDim2.fromOffset(38, 40); toast.Body.Size = UDim2.new(1, -50, 0, 50); toast.Body.TextWrapped = true; toast.Body.TextTruncate = Enum.TextTruncate.None
+	end
+	Motion.To(toast, {Position = UDim2.new(1, -18, 1, -18)}, Motion.tokens.enter)
+	task.delay(4, function()
+		if V.toastVersion ~= version or not toast.Parent then return end
+		Motion.To(toast, {Position = UDim2.new(1, -18, 1, -10)}, Motion.tokens.exit, "out", nil, function()
+			if V.toastVersion == version then toast:Destroy() end
+		end)
+	end)
+end
+
+function V.ChooseTheme()
+	V.Modal(V.L.theme, function(panel, close)
+		local scroll = V.Make("ScrollingFrame", {
+			Name = "ThemeChoices", BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 310),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), ScrollBarThickness = 3,
+			ScrollBarImageColor3 = V.T.dim
+		}, panel)
+		V.Stack(scroll, 6)
+		for index, name in ipairs(V.ThemeOrder) do
+			local theme = V.Themes[name]
+			local button = V.Button(scroll, "", function()
+				V.Settings.theme = name
+				callLogic("SaveData")
+				close()
+				V.BuildUI()
+			end)
+			button.Name = "Theme_" .. name
+			button.LayoutOrder = index
+			button.Size = UDim2.new(1, -6, 0, 56)
+			button.BackgroundColor3 = theme.bg
+			button:SetAttribute("Theme", name)
+			V.Stroke(button, name == V.Settings.theme and theme.accent or theme.stroke)
+			local title = V.Label(button, name == "Dark" and "Midnight Cyan" or name, 14)
+			title.TextColor3 = theme.text; title.Position = UDim2.fromOffset(12, 6); title.Size = UDim2.new(1, -38, 0, 20)
+			if name == V.Settings.theme then
+				local check = V.Icon(button, "check", 16, theme.accent)
+				check.Position = UDim2.new(1, -28, 0, 10)
+			end
+			local colors = V.ThemePalettes[name]
+			for i = 1, 4 do
+				local color = colors and V.Hex(colors[i]) or ({theme.bg, theme.raised, theme.dim, theme.accent})[i]
+				local swatch = V.Make("Frame", {
+					Name = "Swatch" .. i, Position = UDim2.new((i - 1) / 4, 12, 0, 32), Size = UDim2.new(.25, -16, 0, 12),
+					BackgroundColor3 = color, BorderSizePixel = 0
+				}, button)
+				V.Round(swatch, 4)
+			end
+		end
+	end, {width = 390, height = 415})
+end
+
+function V.SyncTabTexts()
+	if V.workspaceCaption then V.workspaceCaption.Text = V.Txt("WORKSPACE") end
+	if not V.tabButtons then return end
+	if V.tabButtons.emotes then V.tabButtons.emotes.Text = V.Txt("Emotes") end
+	if V.tabButtons.animations then V.tabButtons.animations.Text = V.Txt("Animations") end
+	if V.tabButtons.playlists then V.tabButtons.playlists.Text = V.Txt("Playlists") end
+	if V.tabButtons.friends then V.tabButtons.friends.Text = V.Txt("Friends") end
+	if V.tabButtons.settings then V.tabButtons.settings.Text = V.Txt("Settings") end
+end
+
+function V.SyncFilterTexts()
+	if not V.filters then return end
+	if V.filters.all then V.filters.all.Text = V.L.all end
+	if V.filters.favorites then V.filters.favorites.Text = V.L.favorites end
+	if V.filters.recent then V.filters.recent.Text = V.L.recent end
+	if V.filters.keys then V.filters.keys.Text = V.L.keys end
+end
+
+function V.ApplyLanguage()
+	if not (V.window and V.content) then return end
+	V.SyncTabTexts()
+	V.SyncFilterTexts()
+	V.UpdateBrowseChrome()
+	V.RenderUIStatePreview()
+	V.RefreshHUD()
+end
+
+function V.OpenLanguagePicker(onboarding)
+	local selected = V.IsLanguage(V.Settings.language) and V.Settings.language or "EN"
+	local applying = false
+	local restoreWindow = onboarding and V.windowRequestedVisible
+	local cancelButton
+	if onboarding and V.SetWindowVisible then V.SetWindowVisible(false, true) end
+	V.Modal("CIPS  /  " .. V.L.language, function(panel, close)
+		local body = V.Make("Frame", {Name = "LanguageScreen", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 360)}, panel)
+		local globe = V.Icon(body, V.Assets.globe, 20, V.T.accent); globe.Position = UDim2.fromOffset(0, 2)
+		local title = V.Label(body, "", 18); title.Name = "Heading"; title.Position = UDim2.fromOffset(28, 0); title.Size = UDim2.new(1, -28, 0, 28)
+		local subtitle = V.Label(body, "", 12, true); subtitle.Name = "Explanation"; subtitle.Position = UDim2.fromOffset(0, 32); subtitle.Size = UDim2.new(1, 0, 0, 34); subtitle.TextWrapped = true; subtitle.TextTruncate = Enum.TextTruncate.None
+		local grid = V.Make("Frame", {
+			Name = "LanguageGrid", BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 74), Size = UDim2.new(1, 0, 0, 234)
+		}, body)
+		V.Make("UIGridLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder, FillDirectionMaxCells = 3, CellSize = UDim2.new(1 / 3, -6, 0, 52), CellPadding = UDim2.fromOffset(8, 8)
+		}, grid)
+		local buttons, refresh = {}, nil
+		for index, entry in ipairs(V.LanguageOptions) do
+			local code = entry[1]
+			local button = V.Button(grid, "", function() selected = code; refresh() end)
+			button.Name = "Language_" .. code; button.LayoutOrder = index
+			local badge = V.Label(button, entry[4], 18); badge.Name = "Flag"; badge.Position = UDim2.fromOffset(8, 12); badge.Size = UDim2.fromOffset(26, 26); badge.TextXAlignment = Enum.TextXAlignment.Center; badge.TextColor3 = Color3.new(1, 1, 1)
+			local name = V.Label(button, entry[2], 13); name.Name = "NativeName"; name.Position = UDim2.fromOffset(38, 6); name.Size = UDim2.new(1, -60, 0, 20); name.TextScaled = true
+			V.Make("UITextSizeConstraint", {MaxTextSize = 14, MinTextSize = 11}, name)
+			local english = V.Label(button, entry[3], 10, true); english.Name = "EnglishName"; english.Position = UDim2.fromOffset(38, 27); english.Size = UDim2.new(1, -52, 0, 16)
+			local check = V.Icon(button, "check", 14, V.T.accent); check.Name = "SelectedCheck"; check.Position = UDim2.new(1, -22, .5, -7)
+			buttons[code] = button
+		end
+		local confirm = V.Button(body, "", function()
+			if applying or not V.IsLanguage(selected) then return end
+			applying = true
+			local startup = onboarding and V.state.languageChoosing
+			if startup then V.state.startupLanguage = selected end
+			if type(V.SetLanguage) == "function" then
+				V.SetLanguage(selected)
+			else
+				V.Settings.language = selected
+				V.ApplyLanguage()
+			end
+			if not startup then callLogic("SaveData") end
+			close()
+			if startup then V.BuildUI() end
+		end)
+		confirm.Name = "ConfirmLanguage"; confirm.Position = UDim2.fromOffset(0, 318); confirm.Size = UDim2.new(1, 0, 0, 34); confirm.BackgroundColor3 = V.T.accent; confirm.TextColor3 = V.T.onAccent
+		refresh = function()
+			local copy = V.PickerCopy(selected)
+			title.Text = copy.title; subtitle.Text = copy.body; confirm.Text = copy.next
+			if cancelButton then cancelButton.Text = copy.cancel end
+			local heading = panel:FindFirstChildWhichIsA("TextLabel")
+			if heading then heading.Text = "CIPS  /  " .. copy.language end
+			title.TextXAlignment = selected == "AR" and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left
+			subtitle.TextXAlignment = title.TextXAlignment
+			body:SetAttribute("SelectedLanguage", selected)
+			for code, button in pairs(buttons) do
+				local active = code == selected
+				button:SetAttribute("Selected", active)
+				button.SelectedCheck.Visible = active
+				button.BackgroundColor3 = active and V.T.selection or V.T.raised
+				button.NativeName.TextColor3 = active and V.T.text or V.T.dim
+			end
+		end
+		refresh()
+		if V.LoadPicker then task.spawn(function() if V.LoadPicker() and body.Parent then refresh() end end) end
+	end, {width = 580, height = 455, onClose = function()
+		if onboarding then
+			V.state.languageChoosing = false
+			if V.languageGate then V.languageGate.Open() end
+		end
+		if onboarding and V.Alive() and V.window and V.window.Parent and V.SetWindowVisible then
+			V.SetWindowVisible(restoreWindow ~= false, true)
+		end
+	end})
+	if V.modal and V.modal:FindFirstChild("Panel") then
+		for _, button in ipairs(V.modal.Panel:GetChildren()) do
+			if button:IsA("TextButton") then
+				cancelButton = button; cancelButton.Name = "LanguageCancel"; cancelButton.Text = V.PickerCopy(selected).cancel
+			end
+		end
+	end
+end
+
+-- ================= MAIN WINDOW, SIDEBAR, CARDS & HUD =================
+local CARD_HEIGHT = {compact = 76, desktop = 86}
+local COMPACT_BELOW, COMPACT_HEIGHT, COMPACT_WIDTH, COMPACT_SCALE, RAIL = .72, 318, 512, .94, 64
+V.compact = false
+
+function V.RefreshTabVisuals()
+	if not V.tabButtons then return end
+	local activeTab = V.state.tab or "emotes"
+	for name, btn in pairs(V.tabButtons) do
+		local isSelected = (name == activeTab)
+		btn.BackgroundColor3 = isSelected and V.T.selection or V.T.raised
+		btn.TextColor3 = isSelected and V.T.text or V.T.dim
+		local marker = btn:FindFirstChild("Marker")
+		if marker then
+			marker.Visible = isSelected
+			marker.BackgroundColor3 = V.T.accent
+		end
+		local icon = btn:FindFirstChild("Icon")
+		if icon then
+			if icon:IsA("ImageLabel") then
+				icon.ImageColor3 = isSelected and V.T.accent or V.T.dim
+			else
+				for _, child in ipairs(icon:GetDescendants()) do
+					if child:IsA("Frame") then
+						child.BackgroundColor3 = isSelected and V.T.accent or V.T.dim
+					end
+				end
+			end
+		end
+	end
+end
+
+function V.RenderUIStatePreview()
+	if not V.content then return end
+	V.Clear(V.content)
+	V.UpdateBrowseChrome()
+	V.RefreshTabVisuals()
+	local tab = V.state.tab or "emotes"
+
+	if tab == "settings" then
+		if type(V.RenderSettings) == "function" then
+			V.RenderSettings()
+			return
+		end
+		V.ContentLayout(false)
+		local row1 = V.BaseRow(V.content, 44)
+		local lblTheme = V.Label(row1, V.L.theme .. ": " .. tostring(V.Settings.theme or "Dark"), 14)
+		lblTheme.Position = UDim2.fromOffset(12, 11); lblTheme.Size = UDim2.new(1, -110, 0, 22)
+		local btnTheme = V.Button(row1, V.L.theme, function() V.ChooseTheme() end, 88)
+		btnTheme.Size = UDim2.fromOffset(88, 30); V.Right(btnTheme, 8)
+
+		local row2 = V.BaseRow(V.content, 44)
+		local lblLang = V.Label(row2, V.L.language .. ": " .. tostring(V.Settings.language or "EN"), 14)
+		lblLang.Position = UDim2.fromOffset(12, 11); lblLang.Size = UDim2.new(1, -110, 0, 22)
+		local btnLang = V.Button(row2, V.L.language, function() V.OpenLanguagePicker(false) end, 88)
+		btnLang.Size = UDim2.fromOffset(88, 30); V.Right(btnLang, 8)
+		return
+	end
+
+	if tab == "friends" then
+		if type(V.RenderFriends) == "function" then
+			V.RenderFriends()
+			return
+		end
+		V.ContentLayout(false)
+		local row = V.BaseRow(V.content, 48)
+		local lbl = V.Label(row, V.L.friendsTitle .. "  ·  " .. V.L.noFriends, 13, true)
+		lbl.Position = UDim2.fromOffset(12, 13); lbl.Size = UDim2.new(1, -24, 0, 22)
+		return
+	end
+
+	V.RefreshCards()
+end
+
+function V.SelectTab(tabName)
+	if type(tabName) ~= "string" or tabName == "" then return end
+	V.state.tab = tabName
+	V.state.page = 1
+	if V.content then V.content.CanvasPosition = Vector2.zero end
+	if type(V.LogicSelectTab) == "function" then
+		V.LogicSelectTab(tabName)
+	end
+	V.RenderUIStatePreview()
+end
+
+function V.ContentLayout(grid)
+	for _, c in ipairs(V.content:GetChildren()) do if c:IsA("UIListLayout") or c:IsA("UIGridLayout") then c:Destroy() end end
+	if grid then
+		V.Make("UIGridLayout", {
+			SortOrder = Enum.SortOrder.LayoutOrder, CellSize = UDim2.new(.5, -5, 0, V.compact and CARD_HEIGHT.compact or CARD_HEIGHT.desktop),
+			CellPadding = UDim2.fromOffset(8, 8)
+		}, V.content)
+	else
+		V.Stack(V.content, 8)
+	end
+end
+
+function V.HudVisible()
+	return V.Settings.showHUD == true and not (V.compact and not V.state.current)
+end
+
+function V.RefreshHUD()
+	if not V.hud then return end
+	local current = V.state.current
+	local hudVisible = V.HudVisible()
+	if V.hud.Visible ~= hudVisible then
+		V.hud.Visible = hudVisible
+		if V.compact then V.UpdateBrowseChrome() end
+	end
+	V.hudTitle.Text = current and current.name or V.Txt("Choose an emote")
+	V.hudSub.Text = current and (V.state.playlistName or (V.state.syncPartner and V.L.friendSync) or V.L.playing) or V.Txt("Start playing from your library")
+	V.hudImage.Image = current and ("rbxthumb://type=Asset&id=" .. current.id .. "&w=150&h=150") or "rbxassetid://" .. V.Icons.emote
+	for _, child in ipairs(V.pauseButton:GetChildren()) do if child.Name == "Icon" then child:Destroy() end end
+	local icon = V.Shape(V.pauseButton, (V.state.paused or not current) and "play" or "pause", 16, V.T.onAccent)
+	icon.Position = UDim2.fromOffset(9, 9)
+	V.hudSpeed.Text = string.format("%.2gx", V.Settings.speed)
+	if V.hudWalk then
+		V.hudWalk:SetAttribute("Enabled", V.Settings.stopOnWalk == true)
+		V.hudWalk.Slash.Visible = not V.Settings.stopOnWalk
+	end
+	if V.hudLoop then
+		local enabled = V.Settings.loopEmote == true
+		V.hudLoop:SetAttribute("Enabled", enabled)
+		V.hudLoop.Slash.Visible = not enabled
+		V.hudLoop.BackgroundTransparency = enabled and 0 or 1
+		V.hudLoop.BackgroundColor3 = V.T.raised
+		V.hudLoop.Icon.ImageColor3 = enabled and V.T.accent or V.T.dim
+	end
+end
+
+function V.BuildCard(e, index)
+	local compact = V.compact
+	local active = V.state.current and V.state.current.id == e.id
+	local height = compact and CARD_HEIGHT.compact or CARD_HEIGHT.desktop
+	local buttonHeight = compact and 26 or 28
+	local textSize = compact and 12 or 13
+	local function fitWidth(button, extra, minimum)
+		local width = TextService:GetTextSize(button.Text, textSize, button.Font, Vector2.new(400, buttonHeight)).X
+		return math.clamp(math.ceil(width) + extra, minimum, compact and 94 or 120)
+	end
+	local card = V.Make("Frame", {
+		Name = "Card_" .. tostring(e.id), LayoutOrder = index, BackgroundColor3 = V.T.surface, BorderSizePixel = 0
+	}, V.content)
+	V.Round(card, 12)
+	local border = V.Stroke(card, active and V.T.accent or V.T.stroke)
+	local tap = V.Make("TextButton", {Name = "CardTap", Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1)}, card)
+	tap.Activated:Connect(function()
+		if e.isPack then callLogic("ChoosePack", e) else callLogic("PlayFromCard", e.id) end
+	end)
+	local artSize = height - 14
+	local art = V.Make("Frame", {
+		Name = "Artwork", BackgroundColor3 = V.T.art, BorderSizePixel = 0, Position = UDim2.fromOffset(7, 7),
+		Size = UDim2.fromOffset(artSize, artSize), ClipsDescendants = true
+	}, card)
+	V.Round(art, 9)
+	local assetId = e.isPack and tostring(e.id):gsub("anim_", "") or tostring(e.id)
+	local image = V.Make("ImageLabel", {
+		Name = "Thumbnail", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+		Image = "rbxthumb://type=" .. (e.isPack and "BundleThumbnail" or "Asset") .. "&id=" .. assetId .. "&w=150&h=150",
+		ScaleType = Enum.ScaleType.Fit
+	}, art)
+	local favorite = e.isPack and table.find(V.Settings.favoriteAnimationPacks or {}, e.id) ~= nil or (not e.isPack and V.FavSet[e.id] == true)
+	if favorite then
+		local marker = V.Icon(art, "favoriteOn", compact and 13 or 14, V.T.accent)
+		marker.Name = "FavoriteMarker"
+		marker.Position = UDim2.new(1, compact and -17 or -18, 0, 3)
+	end
+	local textLeft = artSize + 12
+	local title = V.Label(card, e.name, compact and 13 or 14)
+	title.Name = "CardTitle"; title.Font = Enum.Font.GothamBold; title.TextWrapped = true; title.TextYAlignment = Enum.TextYAlignment.Top
+	title.Position = UDim2.fromOffset(textLeft, compact and 6 or 8); title.Size = UDim2.new(1, -textLeft - 8, 0, compact and 26 or 30)
+	local sub = V.Label(card, active and V.L.playing or (e.isPack and V.L.animations or "Emote"), compact and 11 or 12, not active)
+	sub.Name = "CardSubtitle"
+	if active then sub.TextColor3 = V.T.accent end
+	sub.Position = UDim2.fromOffset(textLeft, compact and 31 or 36); sub.Size = UDim2.new(1, -textLeft - 8, 0, compact and 15 or 16)
+
+	local main
+	if e.isPack then
+		main = V.Button(card, V.Txt("Equip"), function() callLogic("ChoosePack", e) end, 64)
+		main.Name = "EquipPack"; main.BackgroundColor3 = V.T.accent; main.TextColor3 = V.T.onAccent
+	else
+		main = V.Button(card, V.L.info or V.Txt("Info"), function()
+			if compact and V.ShowEmoteSheet then V.ShowEmoteSheet(e) elseif V.ShowCardActions then V.ShowCardActions(e) end
+		end, 64)
+		main.Name = "CardInfo"; main.Font = Enum.Font.GothamBold
+	end
+	main.TextSize = textSize; main.TextTruncate = Enum.TextTruncate.AtEnd; main.ZIndex = 2; main.AnchorPoint = Vector2.new(1, 1)
+	main.Size = UDim2.fromOffset(fitWidth(main, 16, compact and 50 or 62), buttonHeight); main.Position = UDim2.new(1, -7, 1, -7)
+	V.Round(main, buttonHeight / 2)
+
+	local side
+	if e.isPack or compact then
+		side = V.Button(card, "", function()
+			if e.isPack then callLogic("TogglePackFavorite", e) else callLogic("ToggleFavorite", e.id); V.RefreshCards() end
+		end, buttonHeight)
+		side.Name = e.isPack and "FavoritePack" or "FavoriteEmote"; side.Size = UDim2.fromOffset(buttonHeight, buttonHeight)
+		local icon = V.Icon(side, favorite and "favoriteOn" or "favorite", compact and 13 or 14, favorite and V.T.accent or V.T.text)
+		icon.AnchorPoint = Vector2.new(.5, .5); icon.Position = UDim2.fromScale(.5, .5); icon.ZIndex = 3
+	else
+		side = V.Button(card, V.Txt("Preview"), function() callLogic("PreviewEmote", e.id, e.name) end, 76)
+		side.Name = "PreviewEmote"; side.TextSize = textSize; side.TextTruncate = Enum.TextTruncate.AtEnd
+		local iconSize = compact and 13 or 14
+		side.Size = UDim2.fromOffset(fitWidth(side, iconSize + 14, compact and 62 or 80), buttonHeight)
+		V.Make("UIPadding", {PaddingLeft = UDim.new(0, iconSize + 8), PaddingRight = UDim.new(0, 5)}, side)
+		local icon = V.Icon(side, "130042382811233", iconSize, V.T.accent)
+		icon.AnchorPoint = Vector2.new(0, .5); icon.Position = UDim2.new(0, -iconSize - 3, .5, 0); icon.ZIndex = 3
+	end
+	side.ZIndex = 2; side.AnchorPoint = Vector2.new(1, 1); side.Position = UDim2.new(1, -7 - main.Size.X.Offset - 5, 1, -7)
+	V.Round(side, buttonHeight / 2)
+
+	local zoom = V.Make("UIScale", {Name = "ArtworkScale", Scale = 1}, image)
+	card.MouseEnter:Connect(function()
+		if not Motion.PointerFine() then return end
+		Motion.To(zoom, {Scale = Motion.Reduced() and 1 or 1.035}, Motion.tokens.press)
+		Motion.To(border, {Color = V.T.accent, Transparency = .25}, Motion.tokens.press)
+		Motion.To(art, {BackgroundColor3 = V.T.artHover}, Motion.tokens.press)
+	end)
+	card.MouseLeave:Connect(function()
+		Motion.To(zoom, {Scale = 1}, Motion.tokens.press)
+		Motion.To(border, {Color = active and V.T.accent or V.T.stroke, Transparency = .22}, Motion.tokens.press)
+		Motion.To(art, {BackgroundColor3 = V.T.art}, Motion.tokens.press)
+	end)
+	if V.Settings.theme == "DarkGlass" then card.BackgroundTransparency = .28; art.BackgroundTransparency = .22 end
+end
+
+function V.RefreshCards()
+	if not V.content or (V.state.tab ~= "emotes" and V.state.tab ~= "animations" and V.state.tab ~= "playlists") then return end
+	V.Clear(V.content)
+	V.UpdateBrowseChrome()
+	local isList = V.state.tab == "playlists" and not (V.GetSelectedPlaylist and V.GetSelectedPlaylist())
+	V.ContentLayout(not isList)
+	if isList and V.RenderPlaylists then V.RenderPlaylists(); return end
+	local list = V.Filtered and V.Filtered() or {}
+	local pageSize = 18
+	local pages = math.max(1, math.ceil(#list / pageSize))
+	V.state.page = math.clamp(V.state.page, 1, pages)
+	V.pageLabel.Text = V.compact and (V.state.page .. " / " .. pages) or (V.Txt("Page ") .. V.state.page .. " / " .. pages .. "    ·    " .. #list .. V.Txt(" results"))
+	if #list == 0 then
+		V.ContentLayout(false)
+		local empty = V.BaseRow(V.content, 118); empty.BackgroundTransparency = 1
+		local icon = V.Icon(empty, "search", 26, V.T.accent); icon.Position = UDim2.new(.5, -13, 0, 18)
+		local text = V.Label(empty, V.state.loadingCatalog and V.L.loading or V.L.noResult, 14); text.TextXAlignment = Enum.TextXAlignment.Center; text.Position = UDim2.fromOffset(0, 56)
+	end
+	for index = (V.state.page - 1) * pageSize + 1, math.min(#list, V.state.page * pageSize) do
+		V.BuildCard(list[index], index)
+	end
+	for key, b in pairs(V.filters or {}) do
+		local selected = key == V.state.filter
+		b.BackgroundColor3 = selected and V.T.selection or V.T.raised
+		b.TextColor3 = selected and V.T.text or V.T.dim
+		local icon = b:FindFirstChild("Icon")
+		if icon and icon:IsA("ImageLabel") then icon.ImageColor3 = selected and V.T.accent or V.T.dim end
+	end
+end
+
+function V.ChromeMetrics()
+	if V.compact then
+		local hud = V.hud == nil or V.HudVisible()
+		return {left = RAIL + 12, search = 8, filters = 48, contentShift = 88, chromeTop = 44, contentBottom = hud and 84 or 36, footer = hud and -80 or -32, hud = -56}
+	end
+	return {left = 158, search = 48, filters = 88, contentShift = 48, contentBottom = 96, footer = -86, hud = -56}
+end
+
+function V.ActionWidth()
+	return (V.compact and V.state.tab == "emotes") and 44 or 116
+end
+
+function V.UpdateBrowseChrome()
+	if not (V.window and V.content and V.heading) then return end
+	local tab = V.state.tab
+	local emotes, animations, playlists, friends = tab == "emotes", tab == "animations", tab == "playlists", tab == "friends"
+	local selected = playlists and V.GetSelectedPlaylist and V.GetSelectedPlaylist() or nil
+	local index = playlists and not selected
+	local sideW = V.compact and 138 or 146
+	local padX = V.compact and 10 or 14
+	local left = sideW + padX
+	local m = V.ChromeMetrics()
+
+	V.searchRow.Position = UDim2.fromOffset(left, m.search)
+	V.searchRow.Size = UDim2.new(1, -(left + padX), 0, 36)
+	V.searchRow.Visible = tab ~= "settings"
+	V.submit.Visible = not animations and tab ~= "settings"
+	V.search.Size = UDim2.new(1, animations and 0 or -(V.ActionWidth() + 8), 0, 34)
+	V.search.Position = UDim2.fromOffset(0, 1)
+
+	V.filterBar.Position = UDim2.fromOffset(left, m.filters)
+	V.filterBar.Size = UDim2.new(1, -(left + padX), 0, 34)
+	V.filterBar.Visible = emotes
+
+	if V.friendFilterBar then
+		V.friendFilterBar.Position = UDim2.fromOffset(left, m.filters)
+		V.friendFilterBar.Size = UDim2.new(1, -(left + padX), 0, 34)
+		V.friendFilterBar.Visible = friends
+	end
+
+	V.playlistBar.Position = UDim2.fromOffset(left, m.filters)
+	V.playlistBar.Size = UDim2.new(1, -(left + padX), 0, 30)
+	V.playlistBar.Visible = selected ~= nil and playlists
+	if V.playlistEdit then V.playlistEdit.Visible = selected ~= nil and tonumber(selected.creatorId) == player.UserId end
+
+	V.footer.Visible = emotes or animations or playlists
+	V.footer.Position = UDim2.new(0, left, 1, m.footer)
+	V.footer.Size = UDim2.new(1, -(left + padX), 0, 26)
+	V.prevButton.Visible = not index; V.nextButton.Visible = not index
+
+	local top = (emotes or selected or friends) and (m.filters + 40) or ((animations or playlists) and (m.filters + 4) or (m.search + 40))
+	V.content.Position = UDim2.fromOffset(left, top)
+	V.content.Size = UDim2.new(1, -(left + padX), 1, -(top + m.contentBottom))
+
+	V.heading.Text = emotes and V.Txt("Emote library") or (animations and V.L.animations or (playlists and (selected and selected.name or V.Txt("Playlists")) or (friends and V.Txt("Friends") or V.Txt("Settings"))))
+	V.search.PlaceholderText = friends and V.L.username or (animations and V.Txt("Search animation packs...") or (playlists and (selected and V.Txt("Search this playlist...") or V.Txt("Search playlists...")) or V.L.search))
+	V.submit.Text = friends and V.L.addFriend or (playlists and (selected and V.Txt("Play all") or V.L.newList) or V.L.random)
+	V.submit.Size = UDim2.fromOffset(V.ActionWidth(), 34)
+end
+
+local function fitWindowOnly(viewport)
+	local L, size = V.Layout, V.window.Size
+	local zoom = V.windowZoom and V.windowZoom.Value or 1
+	local maxW = (viewport.X - L.screenMarginX) * .78
+	local maxH = (viewport.Y - L.screenMarginY) * .84
+	local baseFit = math.min(maxW / size.X.Offset, maxH / size.Y.Offset, .96)
+	V.scale.Scale = math.clamp(baseFit, .55, 1) * zoom
+end
+
+local function fitWithPreview(viewport)
+	if V.UpdateCompactScale(viewport) then return end
+	local L = V.Layout
+	local side = L.panelGap + L.sideWidth
+	local fit = math.clamp(math.min((viewport.X - L.screenMarginX) / (L.windowWidth + side), (viewport.Y - L.screenMarginY) / L.windowHeight, math.clamp(tonumber(V.uiScale) or 1, .75, 1.05)), .55, 1.05) * (V.windowZoom and V.windowZoom.Value or 1)
+	V.scale.Scale = fit
+	if V.previewScale then V.previewScale.Scale = fit end
+	local half = L.windowWidth * fit * .5
+	local center = math.clamp(V.window.Position.X.Scale * viewport.X + V.window.Position.X.Offset, 12 + half, math.max(12 + half, viewport.X - 12 - half - side * fit))
+	local halfHeight = L.windowHeight * fit * .5
+	local centerY = math.clamp(V.window.Position.Y.Scale * viewport.Y + V.window.Position.Y.Offset, 12 + halfHeight, math.max(12 + halfHeight, viewport.Y - 12 - halfHeight))
+	V.window.Position = UDim2.fromOffset(center, centerY)
+	if V.previewPanel then
+		V.previewPanel.Position = UDim2.fromOffset(center + half + L.panelGap * fit, centerY - halfHeight)
+		V.previewPanel.Visible = V.window.Visible
+	end
+end
+
+function V.UpdateScale()
+	if not (V.window and V.scale) then return end
+	local hasPreview = V.previewPanel ~= nil and V.previewScale ~= nil
+	local cam = workspace.CurrentCamera
+	if cam then
+		if hasPreview then fitWithPreview(cam.ViewportSize) else fitWindowOnly(cam.ViewportSize) end
+	end
+	if hasPreview and V.chatPanel and V.chatScale then
+		if V.ClampOpenMenu then V.ClampOpenMenu() end
+		local fit = V.scale.Scale
+		V.chatScale.Scale = fit
+		V.chatPanel.Position = V.previewPanel.Position + UDim2.fromOffset(0, (V.Layout.previewHeight + V.Layout.panelGap) * fit)
+		V.chatPanel.Visible = V.window.Visible and not V.compact
+	end
+end
+
+function V.UpdateCompactScale(viewport)
+	local compact = viewport.X < 840 or viewport.Y < 500 or math.min((viewport.X - V.Layout.screenMarginX) / (V.Layout.windowWidth + V.Layout.panelGap + V.Layout.sideWidth), (viewport.Y - V.Layout.screenMarginY) / V.Layout.windowHeight) < COMPACT_BELOW
+	if compact ~= V.compact then
+		V.compact = compact
+		if not compact then V.window.Position = UDim2.fromScale(.5, .5) end
+	end
+	if V.open then V.open.Visible = not V.state.booting and not (compact and V.windowRequestedVisible) end
+	if not compact then
+		V.window.Size = UDim2.fromOffset(V.Layout.windowWidth, V.Layout.windowHeight)
+		return false
+	end
+	local top = GuiService:GetGuiInset().Y
+	local usable = viewport.Y - top - 16
+	local fit = math.clamp(math.min((viewport.X * .78) / COMPACT_WIDTH, (usable * .88) / COMPACT_HEIGHT, COMPACT_SCALE * math.clamp(tonumber(V.uiScale) or 1, .78, 1.0)), .68, .98)
+	V.window.Size = UDim2.fromOffset(COMPACT_WIDTH, COMPACT_HEIGHT)
+	V.scale.Scale = fit * (V.windowZoom and V.windowZoom.Value or 1)
+	local halfW, halfH = COMPACT_WIDTH * fit / 2, COMPACT_HEIGHT * fit / 2
+	local x = math.clamp(V.window.Position.X.Scale * viewport.X + V.window.Position.X.Offset, 8 + halfW, math.max(8 + halfW, viewport.X - 8 - halfW))
+	local y = math.clamp(V.window.Position.Y.Scale * viewport.Y + V.window.Position.Y.Offset, top + 6 + halfH, math.max(top + 6 + halfH, viewport.Y - 6 - halfH))
+	V.window.Position = UDim2.fromOffset(x, y)
+	if V.previewPanel then V.previewPanel.Visible = false end
+	return true
+end
+
+function V.SetWindowVisible(visible, instant)
+	if not V.window then return end
+	V.windowRequestedVisible = visible
+	V.visibilityVersion = (V.visibilityVersion or 0) + 1
+	local version = V.visibilityVersion
+	V.window.Visible = true
+	if V.windowZoom then
+		Motion.To(V.windowZoom, {Value = (visible or Motion.Reduced()) and 1 or .97}, visible and Motion.tokens.enter or Motion.tokens.exit, "out", "visibility", function()
+			if V.visibilityVersion == version and not visible then V.window.Visible = false end
+		end, instant)
+	else
+		V.window.Visible = visible
+	end
+end
+
+function V.BuildSidebar()
+	local sideW = V.compact and 138 or 146
+	local sidebar = V.Make("Frame", {Name = "Sidebar", Size = UDim2.new(0, sideW, 1, 0), BackgroundColor3 = V.T.panel, BorderSizePixel = 0}, V.window)
+	V.Round(sidebar, 16)
+	V.Make("Frame", {Name = "SidebarCornerFill", Size = UDim2.new(0, 14, 1, 0), Position = UDim2.new(1, -14, 0, 0), BackgroundColor3 = V.T.panel, BorderSizePixel = 0}, sidebar)
+	local logo = V.Make("Frame", {Name = "BrandLogo", Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(30, 30), BackgroundColor3 = V.T.accent, BorderSizePixel = 0}, sidebar)
+	V.Round(logo, 9)
+	local mark = V.Icon(logo, "emote", 18, V.T.onAccent); mark.Position = UDim2.fromOffset(6, 6)
+	local brand = V.Label(sidebar, "CIPS", 16); brand.Name = "BrandName"; brand.Font = Enum.Font.GothamBold; brand.TextColor3 = V.T.accent; brand.Position = UDim2.fromOffset(48, 10); brand.Size = UDim2.fromOffset(sideW - 54, 18)
+	local version = V.Label(sidebar, "EMOTE  /  V1", 10, true); version.Name = "BrandVersion"; version.Position = UDim2.fromOffset(49, 28); version.Size = UDim2.fromOffset(sideW - 54, 14)
+	V.workspaceCaption = V.Label(sidebar, V.Txt("WORKSPACE"), 10, true); V.workspaceCaption.Position = UDim2.fromOffset(12, 50); V.workspaceCaption.Size = UDim2.fromOffset(sideW - 20, 14)
+	V.tabButtons = {}
+	local btnW = sideW - 18
+	for index, entry in ipairs({
+		{"emotes", V.Txt("Emotes"), "emote"}, {"animations", V.Txt("Animations"), "animations"},
+		{"playlists", V.Txt("Playlists"), "list"}, {"friends", V.Txt("Friends"), "friends"}, {"settings", V.Txt("Settings"), "settings"}
+	}) do
+		local b = V.Button(sidebar, entry[2], function() V.SelectTab(entry[1]) end, btnW)
+		b.Name = entry[1]; b.Position = UDim2.fromOffset(9, 68 + (index - 1) * 38); b.Size = UDim2.fromOffset(btnW, 33); b.TextSize = 13; b.ZIndex = 2; b.TextXAlignment = Enum.TextXAlignment.Left
+		V.Make("UIPadding", {PaddingLeft = UDim.new(0, 32)}, b)
+		local icon = (entry[3] == "friends" or entry[3] == "list" or entry[3] == "animations") and V.Shape(b, entry[3], 16, V.T.dim) or V.Icon(b, entry[3], 16)
+		icon.Position = UDim2.fromOffset(-23, 8)
+		local marker = V.Make("Frame", {Name = "Marker", Position = UDim2.fromOffset(-31, 8), Size = UDim2.fromOffset(3, 17), BackgroundColor3 = V.T.accent, BorderSizePixel = 0}, b)
+		V.Round(marker, 3)
+		V.tabButtons[entry[1]] = b
+	end
+	local avatar = V.Make("ImageLabel", {
+		Name = "ProfileAvatar", Position = UDim2.new(0, 10, 1, -48), Size = UDim2.fromOffset(34, 34), BackgroundColor3 = V.T.raised,
+		Image = "rbxthumb://type=AvatarHeadShot&id=" .. player.UserId .. "&w=150&h=150", BorderSizePixel = 0
+	}, sidebar); V.Round(avatar, 17); V.Stroke(avatar, V.T.accent)
+	local username = V.Label(sidebar, player.DisplayName, 12); username.Name = "ProfileName"; username.Position = UDim2.new(0, 48, 1, -48); username.Size = UDim2.fromOffset(sideW - 54, 17)
+	V.stats = V.Label(sidebar, "@" .. player.Name, 10, true); V.stats.Position = UDim2.new(0, 48, 1, -31); V.stats.Size = UDim2.fromOffset(sideW - 54, 15)
+end
+
+function V.BuildHeader()
+	local left = (V.compact and 138 or 146) + (V.compact and 10 or 14)
+	local drag = V.Make("Frame", {Name = "TitleBar", BackgroundTransparency = 1, Position = UDim2.fromOffset(left, 0), Size = UDim2.new(1, -(left + 74), 0, 46), Active = true}, V.window)
+	V.heading = V.Label(V.window, "", 17); V.heading.Font = Enum.Font.GothamBold; V.heading.Position = UDim2.fromOffset(left, 10); V.heading.Size = UDim2.new(1, -(left + 80), 0, 26)
+	local hide = V.Action(V.window, "minus", function() V.SetWindowVisible(false) end, 28)
+	hide.Name = "MinimizeMenu"; hide.ZIndex = 6; hide.Position = UDim2.new(1, -72, 0, 9); hide.BackgroundTransparency = 1; hide.Icon.Size = UDim2.fromOffset(16, 16)
+	local close = V.Button(V.window, "", function() V.Confirm(V.Txt("Close Cips Emote V1?"), function() callLogic("Cleanup") end) end, 28)
+	close.Name = "CloseMenu"; close.ZIndex = 6; close.Size = UDim2.fromOffset(28, 28); close.Position = UDim2.new(1, -40, 0, 9); close.BackgroundTransparency = 1
+	local ci = V.Shape(close, "close", 16, V.T.text); ci.Position = UDim2.fromOffset(6, 6)
+	return drag
+end
+
+function V.BuildSearchRow()
+	local left = (V.compact and 138 or 146) + (V.compact and 10 or 14)
+	V.searchRow = V.Make("Frame", {Name = "SearchRow", BackgroundTransparency = 1, Position = UDim2.fromOffset(left, 48), Size = UDim2.new(1, -(left + 14), 0, 36)}, V.window)
+	V.search = V.Input(V.searchRow, V.L.search, 118)
+	V.search.Size = UDim2.new(1, -118, 0, 34); V.search.BackgroundColor3 = V.T.input; V.search.TextSize = 13
+	V.Stroke(V.search); V.search.UIPadding.PaddingLeft = UDim.new(0, 30)
+	local searchIcon = V.Icon(V.search, "search", 16, V.T.accent); searchIcon.Position = UDim2.fromOffset(-22, 9)
+	V.submit = V.Button(V.searchRow, V.L.random, function()
+		if V.state.tab == "friends" then
+			local _, message = callLogic("AddFriend", V.search.Text)
+			if message then V.Notify(message, "") end
+		elseif V.state.tab == "playlists" then
+			local selected = V.GetSelectedPlaylist and V.GetSelectedPlaylist()
+			if selected then callLogic("StartPlaylist", selected.name, selected.emotes or {}) else callLogic("NewPlaylist") end
+		else
+			callLogic("PlayRandom")
+		end
+	end, 112)
+	V.Right(V.submit, 0); V.submit.Size = UDim2.fromOffset(112, 34); V.submit.BackgroundColor3 = V.T.accent; V.submit.TextColor3 = V.T.onAccent; V.submit.Name = "BrowseAction"; V.submit.TextSize = 12
+	V.Make("UIPadding", {Name = "ActionPadding", PaddingLeft = UDim.new(0, 18)}, V.submit)
+	local dice = V.Shape(V.submit, "dice", 14, V.T.onAccent); dice.Name = "RandomDice"; dice.Position = UDim2.new(0, -11, .5, -7)
+end
+
+function V.BuildFilterBars()
+	local left = (V.compact and 138 or 146) + (V.compact and 10 or 14)
+	V.filterBar = V.Make("ScrollingFrame", {
+		Name = "Filters", BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(left, 88),
+		Size = UDim2.new(1, -(left + 14), 0, 34), AutomaticCanvasSize = Enum.AutomaticSize.X, CanvasSize = UDim2.new(),
+		ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X
+	}, V.window)
+	V.Make("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, V.filterBar)
+	V.filters = {}
+	for index, entry in ipairs({{"all", V.L.all, "emote", 74}, {"favorites", V.L.favorites, "favorite", 102}, {"recent", V.L.recent, "recent", 80}, {"keys", V.L.keys, "key", 80}}) do
+		local b = V.Button(V.filterBar, entry[2], function()
+			V.state.filter = entry[1]; V.state.page = 1; V.content.CanvasPosition = Vector2.zero; V.RefreshCards()
+		end, entry[4])
+		b.LayoutOrder = index; b.Size = UDim2.fromOffset(entry[4], 30); b.TextSize = 12; b.TextXAlignment = Enum.TextXAlignment.Left; V.Make("UIPadding", {PaddingLeft = UDim.new(0, 26)}, b)
+		local icon = V.Icon(b, entry[3], 14, V.T.accent); icon.Position = UDim2.fromOffset(-19, 8)
+		V.filters[entry[1]] = b
+	end
+	V.playlistBar = V.Make("Frame", {Name = "PlaylistToolbar", BackgroundTransparency = 1, Position = UDim2.fromOffset(left, 88), Size = UDim2.new(1, -(left + 14), 0, 30), Visible = false}, V.window)
+	V.friendFilterBar = V.Make("ScrollingFrame", {
+		Name = "FriendFilters", BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(left, 88),
+		Size = UDim2.new(1, -(left + 14), 0, 34), AutomaticCanvasSize = Enum.AutomaticSize.X, CanvasSize = UDim2.new(),
+		ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X, Visible = false
+	}, V.window)
+	V.Make("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)}, V.friendFilterBar)
+end
+
+function V.BuildContentArea()
+	local left = (V.compact and 138 or 146) + (V.compact and 10 or 14)
+	V.content = V.Make("ScrollingFrame", {
+		Name = "Content", BackgroundTransparency = 1, BorderSizePixel = 0, AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		CanvasSize = UDim2.new(), ScrollBarThickness = 3, ScrollBarImageColor3 = V.T.accent, ClipsDescendants = true
+	}, V.window)
+	V.footer = V.Make("Frame", {Name = "Pagination", BackgroundTransparency = 1, Position = UDim2.new(0, left, 1, -86), Size = UDim2.new(1, -(left + 14), 0, 26)}, V.window)
+	V.pageLabel = V.Label(V.footer, "", 12, true); V.pageLabel.Size = UDim2.new(1, -90, 0, 24)
+	local prev = V.Action(V.footer, "prev", function() V.state.page = math.max(1, V.state.page - 1); V.content.CanvasPosition = Vector2.zero; V.RefreshCards() end, 26); V.Right(prev, 36)
+	local nextButton = V.Action(V.footer, "next", function() V.state.page += 1; V.content.CanvasPosition = Vector2.zero; V.RefreshCards() end, 26); V.Right(nextButton, 4)
+	V.prevButton, V.nextButton = prev, nextButton
+end
+
+function V.BuildPlaybackBar()
+	local left = (V.compact and 138 or 146) + (V.compact and 10 or 14)
+	V.hud = V.Make("Frame", {Name = "Playback", Position = UDim2.new(0, left, 1, -56), Size = UDim2.new(1, -(left + 14), 0, 46), BackgroundColor3 = V.T.dock, BorderSizePixel = 0}, V.window)
+	V.Round(V.hud, 11); V.Stroke(V.hud)
+	V.hudImage = V.Make("ImageLabel", {BackgroundColor3 = V.T.raised, BorderSizePixel = 0, Position = UDim2.fromOffset(7, 6), Size = UDim2.fromOffset(34, 34), ScaleType = Enum.ScaleType.Fit}, V.hud); V.Round(V.hudImage, 8)
+	V.hudTitle = V.Label(V.hud, "", 13); V.hudTitle.Font = Enum.Font.GothamMedium; V.hudTitle.Position = UDim2.fromOffset(48, 5); V.hudTitle.Size = UDim2.new(1, -270, 0, 18)
+	V.hudSub = V.Label(V.hud, "", 11, true); V.hudSub.Position = UDim2.fromOffset(48, 23); V.hudSub.Size = UDim2.new(1, -270, 0, 16)
+	V.hudWalk = V.Action(V.hud, "walk", function() callLogic("TogglePlaybackSetting", "stopOnWalk") end, 26); V.hudWalk.Name = "StopOnWalk"; V.Right(V.hudWalk, 162); V.hudWalk.BackgroundTransparency = 1
+	local walkSlash = V.Make("Frame", {Name = "Slash", AnchorPoint = Vector2.new(.5, .5), Position = UDim2.fromScale(.5, .5), Size = UDim2.fromOffset(18, 2), Rotation = -45, BackgroundColor3 = V.T.text, BorderSizePixel = 0}, V.hudWalk); V.Round(walkSlash, 2)
+	V.hudSpeed = V.Button(V.hud, "1x", function() callLogic("SetSpeed", V.Settings.speed >= 2 and .5 or V.Settings.speed + .25); V.RefreshHUD() end, 40); V.hudSpeed.Name = "PlaybackSpeed"; V.Right(V.hudSpeed, 118); V.hudSpeed.BackgroundTransparency = 1; V.hudSpeed.TextSize = 12
+	V.pauseButton = V.Button(V.hud, "", function() if V.state.current then callLogic("SetPaused", not V.state.paused) else callLogic("PlayRandom") end end, 32); V.pauseButton.Name = "PlaybackPause"; V.pauseButton.Size = UDim2.fromOffset(32, 32); V.Right(V.pauseButton, 76); V.pauseButton.BackgroundColor3 = V.T.accent
+	local stop = V.Action(V.hud, "stop", function() callLogic("StopEmote", false) end, 28); V.Right(stop, 40); stop.BackgroundTransparency = 1
+	V.hudLoop = V.Button(V.hud, "", function() callLogic("TogglePlaybackSetting", "loopEmote") end, 26); V.hudLoop.Name = "PlaybackLoop"; V.hudLoop.Size = UDim2.fromOffset(26, 26); V.Right(V.hudLoop, 9)
+	local loopIcon = V.Icon(V.hudLoop, V.Assets.loop, 15); loopIcon.AnchorPoint = Vector2.new(.5, .5); loopIcon.Position = UDim2.fromScale(.5, .5)
+	local loopSlash = V.Make("Frame", {Name = "Slash", AnchorPoint = Vector2.new(.5, .5), Position = UDim2.fromScale(.5, .5), Size = UDim2.fromOffset(18, 2), Rotation = -45, BackgroundColor3 = V.T.text, BorderSizePixel = 0}, V.hudLoop); V.Round(loopSlash, 2)
+end
+
+function V.BuildOpenButton()
+	V.open = V.Button(V.gui, "", function()
+		if os.clock() < (V.openClickBlockedUntil or 0) then return end
+		V.SetWindowVisible(not V.windowRequestedVisible)
+	end, 48)
+	V.open.Name = "OpenMenu"; V.open.Size = UDim2.fromOffset(48, 48); V.open.Position = V.openPosition or UDim2.new(0, 12, .5, -24)
+	V.Round(V.open, 14); V.Stroke(V.open, V.T.accent)
+	local oi = V.Icon(V.open, "emote", 28, V.T.accent); oi.Position = UDim2.fromOffset(10, 10)
+	local openInput, openOrigin, openStart, openMoved
+	V.open.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			openInput, openOrigin, openStart, openMoved = input, input.Position, V.open.Position, false
+		end
+	end)
+	track(UserInputService.InputChanged:Connect(function(input)
+		if openInput and (input == openInput or (openInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then
+			local delta = input.Position - openOrigin
+			if openMoved or delta.Magnitude > 5 then
+				openMoved = true
+				V.openClickBlockedUntil = os.clock() + .3
+				V.open.Position = openStart + UDim2.fromOffset(delta.X, delta.Y)
+				V.openPosition = V.open.Position
+				openOrigin, openStart = input.Position, V.open.Position
+			end
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if input == openInput then openInput = nil end
+	end))
+end
+
+function V.AttachWindowDrag(drag)
+	local dragging, origin, startPosition
+	drag.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging, origin, startPosition = input, input.Position, V.window.Position
+		end
+	end)
+	track(UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input == dragging) then
+			local d = input.Position - origin
+			V.window.Position = startPosition + UDim2.fromOffset(d.X, d.Y)
+			V.windowPosition = V.window.Position
+			V.UpdateScale()
+			origin, startPosition = input.Position, V.window.Position
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(input)
+		if input == dragging then dragging = nil end
+	end))
+end
+
+function V.BuildUI()
+	if V.gui then V.gui:Destroy() end
+	V.Settings.theme = V.ResolveThemeName(V.Settings.theme)
+	V.T = table.clone(V.Themes[V.Settings.theme])
+	Motion.Clear()
+	V.gui = V.Make("ScreenGui", {
+		Name = "CipsEmoteV1", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 100,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	}, playerGui)
+	V.window = V.Make("Frame", {
+		ClipsDescendants = true, Name = "Window", AnchorPoint = Vector2.new(.5, .5), Position = V.windowPosition or UDim2.fromScale(.5, .5),
+		Size = UDim2.fromOffset(V.Layout.windowWidth, V.Layout.windowHeight), BackgroundColor3 = V.T.bg, BorderSizePixel = 0
+	}, V.gui)
+	V.Round(V.window, 16); V.Stroke(V.window)
+	V.windowZoom = V.Make("NumberValue", {Name = "WindowZoom", Value = 1}, V.window)
+	V.windowRequestedVisible = true
+	V.scale = V.Make("UIScale", {}, V.window)
+	V.BuildSidebar()
+	local drag = V.BuildHeader()
+	V.BuildSearchRow()
+	V.BuildFilterBars()
+	V.BuildContentArea()
+	V.BuildPlaybackBar()
+	V.BuildOpenButton()
+	V.AttachWindowDrag(drag)
+	V.UpdateScale()
+	V.RenderUIStatePreview()
+	V.RefreshHUD()
+end
+
+V.BuildUI()
